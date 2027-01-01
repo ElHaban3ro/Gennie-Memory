@@ -59,6 +59,7 @@ pub enum QueryMode {
     Natural,
     Keywords,
     Spanish,
+    Multilingual,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -76,6 +76,10 @@ pub(crate) fn validate_search_request(request: &SearchRequest) -> Result<(), Str
 
 fn search_validated(conn: &Connection, request: &SearchRequest) -> Result<SearchResponse, String> {
     let (expression, method) = match request.query_mode.unwrap_or(QueryMode::Keywords) {
+        QueryMode::Multilingual => (
+            related_expression(&request.query, include_str!("related_terms.txt")),
+            "fts5_multilingual",
+        ),
         QueryMode::Spanish => (spanish_expression(&request.query), "fts5_spanish"),
         QueryMode::Natural => (fts_expression(&request.query), "fts5"),
         QueryMode::Keywords => (keyword_expression(&request.query), "fts5_keywords"),
@@ -767,13 +771,17 @@ fn fts_expression(query: &str) -> String {
 
 // Solo se expanden términos libres. Las frases citadas mantienen su alcance.
 fn spanish_expression(query: &str) -> String {
+    related_expression(query, include_str!("spanish_terms.txt"))
+}
+
+fn related_expression(query: &str, vocabulary: &str) -> String {
     let words: HashSet<_> = query_units(query)
         .into_iter()
         .filter(|(_, quoted)| !quoted)
         .map(|(w, _)| w.to_lowercase())
         .collect();
     let mut expanded = keyword_expression(query);
-    for group in include_str!("spanish_terms.txt").lines() {
+    for group in vocabulary.lines() {
         if group.split_whitespace().any(|w| words.contains(w)) {
             for term in group.split_whitespace().filter(|w| !words.contains(*w)) {
                 if !expanded.is_empty() {
@@ -2038,6 +2046,18 @@ mod tests {
         assert_eq!(good.calls.get(), calls_before_empty_search);
     }
     use crate::model::FixtureMemory;
+
+    #[test]
+    fn translated_terms_are_opt_in_and_respect_literal_queries() {
+        let expand = |q| related_expression(q, include_str!("related_terms.txt"));
+        for word in ["receipts", "FATURAS", "factures"] {
+            assert!(expand(word).contains("facturas"));
+            assert!(!spanish_expression(word).contains("facturas"));
+        }
+        for literal in ["\"receipts\"", "meetingsroom", "website"] {
+            assert_eq!(expand(literal), keyword_expression(literal));
+        }
+    }
 
     #[test]
     fn spanish_expansion_is_optional_and_keeps_quoted_phrases_literal() {
