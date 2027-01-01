@@ -58,6 +58,7 @@ pub struct SearchRequest {
 pub enum QueryMode {
     Natural,
     Keywords,
+    Spanish,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

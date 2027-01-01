@@ -76,6 +76,7 @@ pub(crate) fn validate_search_request(request: &SearchRequest) -> Result<(), Str
 
 fn search_validated(conn: &Connection, request: &SearchRequest) -> Result<SearchResponse, String> {
     let (expression, method) = match request.query_mode.unwrap_or(QueryMode::Keywords) {
+        QueryMode::Spanish => (spanish_expression(&request.query), "fts5_spanish"),
         QueryMode::Natural => (fts_expression(&request.query), "fts5"),
         QueryMode::Keywords => (keyword_expression(&request.query), "fts5_keywords"),
     };
@@ -762,6 +763,27 @@ fn fts_expression(query: &str) -> String {
         .map(|(unit, _)| format!("\"{}\"", unit.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR ")
+}
+
+// Solo se expanden términos libres. Las frases citadas mantienen su alcance.
+fn spanish_expression(query: &str) -> String {
+    let words: HashSet<_> = query_units(query)
+        .into_iter()
+        .filter(|(_, quoted)| !quoted)
+        .map(|(w, _)| w.to_lowercase())
+        .collect();
+    let mut expanded = keyword_expression(query);
+    for group in include_str!("spanish_terms.txt").lines() {
+        if group.split_whitespace().any(|w| words.contains(w)) {
+            for term in group.split_whitespace().filter(|w| !words.contains(*w)) {
+                if !expanded.is_empty() {
+                    expanded.push_str(" OR ")
+                }
+                expanded.push_str(&format!("\"{term}\""));
+            }
+        }
+    }
+    expanded
 }
 
 fn keyword_expression(query: &str) -> String {
@@ -2016,6 +2038,23 @@ mod tests {
         assert_eq!(good.calls.get(), calls_before_empty_search);
     }
     use crate::model::FixtureMemory;
+
+    #[test]
+    fn spanish_expansion_is_optional_and_keeps_quoted_phrases_literal() {
+        let spanish = spanish_expression("¿Mis recibos?");
+        assert!(spanish.contains("facturas"));
+        assert!(!keyword_expression("recibos").contains("facturas"));
+        assert_eq!(
+            spanish_expression("\"recibos\""),
+            keyword_expression("\"recibos\"")
+        );
+        assert_eq!(
+            spanish_expression("desalquiler"),
+            keyword_expression("desalquiler")
+        );
+        assert!(spanish_expression("TIQUETES").contains("pasajes"));
+        assert_eq!(spanish_expression("de la"), "");
+    }
 
     #[test]
     fn keyword_search_removes_question_words_but_keeps_scoped_memory() {
